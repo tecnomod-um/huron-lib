@@ -6,16 +6,25 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
+import org.json.JSONObject;
 import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyCreationException;
 import org.semanticweb.owlapi.model.OWLOntologyManager;
+import org.semanticweb.owlapi.model.parameters.Imports;
 
 import es.um.dis.tecnomod.huron.dto.MetricResult;
 import es.um.dis.tecnomod.huron.main.Config;
+import es.um.dis.tecnomod.huron.main.Prefixes;
 import es.um.dis.tecnomod.huron.result_model.ResultModelInterface;
 import es.um.dis.tecnomod.huron.services.RDFUtils;
+import es.um.dis.tecnomod.huron.utils.MapUuid;
+import es.um.dis.tecnomod.oquo.dto.ConfigurationInfoDTO;
 import es.um.dis.tecnomod.oquo.dto.IssueInfoDTO;
 import es.um.dis.tecnomod.oquo.dto.ObservationInfoDTO;
 import es.um.dis.tecnomod.oquo.utils.ScaleTypes;
@@ -26,8 +35,12 @@ import es.um.dis.tecnomod.oquo.utils.ScaleTypes;
  */
 public abstract class Metric {
 
-	private static final String HURON_SOFTWARE_AGENT_IRI = "https://purl.org/oquo-huron#huron-software-agent";
+	private static final String HURON_SOFTWARE_AGENT_IRI = Prefixes.OQUO_HURON_NS + "huron-software-agent";
 	private static final String SOFTWARE_AGENT_IRI = "http://www.w3.org/ns/prov#SoftwareAgent";
+
+	private static final String HURON_IMPORTS_EXCLUDED_CONFIG_IRI = Prefixes.OQUO_HURON_NS + "config-imports-excluded";
+	private static final String HURON_IMPORTS_INCLUDED_CONFIG_IRI = Prefixes.OQUO_HURON_NS + "config-imports-included";
+	private static final String HURON_PROPERTIES_BY_TOPIC_CONFIG_IRI_TEMPLATE = Prefixes.OQUO_HURON_NS + "config-properties-";
 
 	/** The config */
 	private Config config;
@@ -200,6 +213,7 @@ public abstract class Metric {
 
 	public void notifyExporterListeners(String sourceDocumentIRI, String featureOfInterestIRI, String featureOfInterestTypeIRI, Object value, Calendar timestamp, List<IssueInfoDTO> issues) {
 		ObservationInfoDTO observationInfo = getObservationInfo(sourceDocumentIRI, featureOfInterestIRI, featureOfInterestTypeIRI, value, timestamp, issues);
+
 		for (ResultModelInterface resultModel : this.getConfig().getResultModels()) {
 			resultModel.addObservation(observationInfo);
 		}
@@ -228,7 +242,66 @@ public abstract class Metric {
 		observationInfo.setRankingFunctionIRI(this.getRankingFunctionIRI());
 		observationInfo.setIssues(issues);
 		observationInfo.setDetails(null);
+		observationInfo.setConfigurationDataList(this.getConfigurationDataList());
 		return observationInfo;
 	}
 
+	private List<ConfigurationInfoDTO> getConfigurationDataList() {
+		List<ConfigurationInfoDTO> configurationDataList = new ArrayList<>();
+		ConfigurationInfoDTO importsConfiguration = this.getImportsConfiguration();
+		if (importsConfiguration != null) {
+			configurationDataList.add(importsConfiguration);
+		}
+		ConfigurationInfoDTO propertiesByTopicConfiguration = this.getPropertiesByTopicConfiguration();
+		if (propertiesByTopicConfiguration != null) {
+			configurationDataList.add(propertiesByTopicConfiguration);
+		}
+		return configurationDataList;
+	}
+
+	private ConfigurationInfoDTO getPropertiesByTopicConfiguration() {
+		if (this.getConfig().getPropertiesByTopic() == null) {
+			return null;
+		}
+
+		/* Convert properties by topic to plain text */
+		Map<String, List<String>> propertiesByTopicPlain = this.getConfig().getPropertiesByTopic()
+			    .entrySet().stream()
+			    .collect(Collectors.toMap(
+			        Map.Entry::getKey,
+			        e -> e.getValue().stream()
+			              .map(IRI::toString)
+			              .collect(Collectors.toList())
+			    ));
+
+		String serializedConfig = new JSONObject(propertiesByTopicPlain).toString();
+		UUID mapId = MapUuid.fromMap(this.getConfig().getPropertiesByTopic());
+		String configIRI = HURON_PROPERTIES_BY_TOPIC_CONFIG_IRI_TEMPLATE + mapId.toString();
+
+		ConfigurationInfoDTO config = new ConfigurationInfoDTO();
+		config.setConfigurationIRI(configIRI);
+		config.setSerializedConfiguration(serializedConfig);
+		return config;
+	}
+
+	private ConfigurationInfoDTO getImportsConfiguration() {
+		if (this.getConfig().getImports() == null) {
+			return null;
+		}
+
+		ConfigurationInfoDTO config = new ConfigurationInfoDTO();
+		String serializedConfig = "{\"Imports\": " + "\"" + this.getConfig().getImports().toString()+ "\"}";
+
+		if(Imports.EXCLUDED.equals(this.getConfig().getImports())) {
+			config.setConfigurationIRI(HURON_IMPORTS_EXCLUDED_CONFIG_IRI);
+			config.setSerializedConfiguration(serializedConfig);
+		} else if (Imports.INCLUDED.equals(this.getConfig().getImports())) {
+			config.setConfigurationIRI(HURON_IMPORTS_INCLUDED_CONFIG_IRI);
+			config.setSerializedConfiguration(serializedConfig);
+		} else {
+			return null;
+		}
+
+		return config;
+	}
 }
